@@ -287,6 +287,8 @@ wechatRouter.post("/miniprogram-login", async (c) => {
 		console.error("miniprogram-login failed", {
 			stage,
 			error: error instanceof Error ? error.message : String(error),
+			networkCodes:
+				error instanceof WechatLoginError ? error.networkCodes : undefined,
 		});
 		if (error instanceof WechatLoginError) {
 			return c.json({ error: error.message, stage }, error.status);

@@ -501,6 +501,72 @@ test("微信身份交换正常、超时和非法响应均有明确结果", async
 	}
 });
 
+test("微信连接失败保留底层网络码，但不携带密钥、登录凭证或原始错误", async () => {
+	const privateUrl =
+		"https://api.weixin.qq.com/sns/jscode2session?secret=private-secret&js_code=private-code";
+	const upstream = new Error(privateUrl);
+	upstream.code = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
+	const aggregate = new AggregateError(
+		[upstream, Object.assign(new Error(privateUrl), { code: "ENETUNREACH" })],
+		privateUrl
+	);
+	const failure = new TypeError(privateUrl, { cause: aggregate });
+	const api = loadServerModule(
+		"apps/server/src/wechat-login.ts",
+		() => undefined,
+		{
+			fetch: async () => {
+				await Promise.resolve();
+				throw failure;
+			},
+		}
+	);
+	await assert.rejects(
+		api.exchangeWechatCode("private-code", {
+			appId: "app",
+			appSecret: "private-secret",
+		}),
+		(error) => {
+			assert.equal(error.status, 502);
+			assert.deepEqual(Array.from(error.networkCodes), [
+				"ENETUNREACH",
+				"UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+			]);
+			assert.equal(error.cause, undefined);
+			const exposed = JSON.stringify(error) + error.message + error.stack;
+			assert.equal(exposed.includes("private-secret"), false);
+			assert.equal(exposed.includes("private-code"), false);
+			assert.equal(exposed.includes("api.weixin.qq.com"), false);
+			return true;
+		}
+	);
+});
+
+test("未知错误码不会泄露到日志，循环 cause 不会阻塞登录响应", async () => {
+	const failure = new Error("private-secret");
+	failure.code = "private-secret";
+	failure.cause = failure;
+	const api = loadServerModule(
+		"apps/server/src/wechat-login.ts",
+		() => undefined,
+		{
+			fetch: async () => {
+				await Promise.resolve();
+				throw failure;
+			},
+		}
+	);
+	await assert.rejects(
+		api.exchangeWechatCode("code", { appId: "app", appSecret: "secret" }),
+		(error) => {
+			assert.deepEqual(Array.from(error.networkCodes), [
+				"UNKNOWN_NETWORK_ERROR",
+			]);
+			return true;
+		}
+	);
+});
+
 test("数据库连接池在重复登录间复用，保留代理兼容的 query 行为", () => {
 	let pools = 0;
 	const pool = { query: () => undefined, execute: () => undefined };

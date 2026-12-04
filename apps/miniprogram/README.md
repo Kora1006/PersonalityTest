@@ -46,3 +46,14 @@ npm run build --workspace=server
 - 微信隐私授权 API：https://developers.weixin.qq.com/miniprogram/dev/framework/user-privacy/PrivacyAuthorize.html
 - 云托管调用：https://docs.cloudbase.net/run/quick-start/introduce
 - 冷启动与扩缩容：https://docs.cloudbase.net/run/deploy/configuring/autoscaling/about-instance-autoscaling
+
+### 微信登录提示“暂时无法连接微信登录服务”
+
+该提示表示后端已读取到非空的 AppID / AppSecret，但请求微信 `jscode2session` 时发生网络异常，尚不能判断凭证是否正确，也不能据此认定是小程序合法域名问题。
+
+1. 将包含网络诊断的后端版本发布至 `disc-server`，不需要重新上传小程序。
+2. 手机重新点击微信登录，记录时间。
+3. 云托管 `disc-server` → **运行日志**，按时间查找 `miniprogram-login failed`，查看 `stage: 'wechat'` 和 `networkCodes`。日志仅记录允许的网络错误码，不记录请求 URL、AppSecret 或登录 code。
+4. `ENOTFOUND` / `EAI_AGAIN` 指向域名解析；`ECONNREFUSED` / `ENETUNREACH` / `UND_ERR_CONNECT_TIMEOUT` 指向连接或出口；证书相关错误码指向 TLS 信任链。需结合实际日志检查云端配置，不要凭通用提示重置密钥、关闭证书校验或改用明文传递密钥。
+
+本地替身测试不能代替云端连通性验证；只有在真实手机登录成功后，才可确认线上故障解决。
