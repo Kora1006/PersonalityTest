@@ -57,3 +57,23 @@ npm run build --workspace=server
 4. `ENOTFOUND` / `EAI_AGAIN` 指向域名解析；`ECONNREFUSED` / `ENETUNREACH` / `UND_ERR_CONNECT_TIMEOUT` 指向连接或出口；证书相关错误码指向 TLS 信任链。需结合实际日志检查云端配置，不要凭通用提示重置密钥、关闭证书校验或改用明文传递密钥。
 
 本地替身测试不能代替云端连通性验证；只有在真实手机登录成功后，才可确认线上故障解决。
+
+### 云端返回 `DEPTH_ZERO_SELF_SIGNED_CERT`
+
+2026-12-04 的线上日志确认：`stage: 'wechat'`、`networkCodes: ['DEPTH_ZERO_SELF_SIGNED_CERT']`，说明连接在 TLS 证书校验阶段失败，还没有校验 AppID / AppSecret 是否正确。
+
+后端两个 Dockerfile 的最终运行镜像现已安装 `ca-certificates`，并在 Node 进程启动前设置：
+
+```dockerfile
+ENV NODE_EXTRA_CA_CERTS=/app/cert/certificate.crt
+```
+
+这里使用微信云托管开放接口服务在容器中生成的证书路径。保留默认公共根证书、证书有效期和主机名校验；不使用 `NODE_TLS_REJECT_UNAUTHORIZED=0`、`rejectUnauthorized: false` 或 HTTP 降级。该路径的证书由云托管提供，不应自行生成、从报错连接下载或提交到仓库。
+
+云托管发布时必须从最新 `master` **重新构建镜像**，仅重启旧镜像不会包含 Dockerfile 修复。确认使用根目录 `Dockerfile` 或 `apps/server/Dockerfile`，并保留已有数据库、认证、微信环境变量。若控制台已设置 `NODE_EXTRA_CA_CERTS`，它会覆盖镜像默认值，需确认指向上述平台证书路径；不要清空其他变量。
+
+发布后手机重新登录；如仍有证书错误，检查启动日志是否出现 `Ignoring extra certs`（文件缺失/不可读/格式异常），确认实际实例存在平台提供的证书。若变为其他错误，则按新日志继续排查，不代表 TLS 修复已经完成了账号创建、会话或所有云调用验证。
+
+本地没有运行中的 Docker daemon，未完成镜像构建与真实云托管验证；本地 TLS 验证只验证额外 CA 的信任行为。
+
+参考：[微信官方云托管 Node 模板的证书安装](https://github.com/WeixinCloud/wxcloudrun-express/blob/main/Dockerfile)、[Node.js 20 的 NODE_EXTRA_CA_CERTS 说明](https://nodejs.org/download/release/latest-v20.x/docs/api/cli.html#node_extra_ca_certsfile)。

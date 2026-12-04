@@ -28,6 +28,10 @@ RUN npx turbo run build --filter=server...
 FROM node:20-alpine AS runner
 WORKDIR /app
 
+# WeChat Cloud Run installs its Open API proxy certificate at container startup.
+# Keep HTTPS verification enabled and extend Node's built-in trusted roots.
+RUN apk add --no-cache ca-certificates
+ENV NODE_EXTRA_CA_CERTS=/app/cert/certificate.crt
 ENV NODE_ENV=production
 
 # Copy built outputs and dependencies from builder stage to preserve workspace structure and symlinks
