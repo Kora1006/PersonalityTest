@@ -1,9 +1,10 @@
 import { ScrollView, Text, View } from "@tarojs/components";
 import Taro, { useLoad, useRouter } from "@tarojs/taro";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ComparisonRadar } from "../../components/comparison-radar";
 import { DISC_COLORS } from "../../data/disc-colors";
 import { saveShareCardToAlbum } from "../../utils/share-card";
+import { getShareCardMessage } from "../../utils/share-card-presentation";
 import { trpc } from "../../utils/trpc";
 import "./index.scss";
 
@@ -26,6 +27,7 @@ export default function Comparison() {
 	const [data, setData] = useState<ComparisonData | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [shareLoading, setShareLoading] = useState(false);
+	const shareBusy = useRef(false);
 
 	useLoad(async () => {
 		Taro.setNavigationBarTitle({ title: "好友对比" });
@@ -57,23 +59,25 @@ export default function Comparison() {
 	});
 
 	const handleShareDual = async () => {
-		if (!data) {
+		if (!data || shareBusy.current) {
 			return;
 		}
+		shareBusy.current = true;
 		setShareLoading(true);
 		try {
-			await Taro.authorize({ scope: "scope.writePhotosAlbum" }).catch(
-				() => null
-			);
 			// Share my card — dual card design uses my scores with insight text embedded
-			await saveShareCardToAlbum({
+			const presentation = await saveShareCardToAlbum({
 				dominantType: data.my.dominantType,
 				scores: data.my.scores,
 			});
-			Taro.showToast({ title: "已保存到相册", icon: "success" });
+			Taro.showToast({
+				title: getShareCardMessage(presentation),
+				icon: presentation.saved ? "success" : "none",
+			});
 		} catch {
-			Taro.showToast({ title: "保存失败", icon: "none" });
+			Taro.showToast({ title: "生成卡片失败，请重试", icon: "none" });
 		} finally {
+			shareBusy.current = false;
 			setShareLoading(false);
 		}
 	};

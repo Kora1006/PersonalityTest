@@ -1,5 +1,5 @@
+import path from "node:path";
 import type { UserConfigExport } from "@tarojs/cli";
-import path from "path";
 
 const config: UserConfigExport = {
 	projectName: "disc-personality-test",
@@ -29,9 +29,14 @@ const config: UserConfigExport = {
 		"react-dom": "@tarojs/react",
 	},
 	defineConstants: {
+		"process.env.TARO_APP_CLOUD_ENV": JSON.stringify(
+			process.env.TARO_APP_CLOUD_ENV ?? "prod-d1gj2nkrx05fb1c16"
+		),
+		"process.env.TARO_APP_CLOUD_SERVICE": JSON.stringify(
+			process.env.TARO_APP_CLOUD_SERVICE ?? "disc-server"
+		),
 		"process.env.TARO_APP_SERVER_URL": JSON.stringify(
-			process.env.TARO_APP_SERVER_URL ??
-				"https://disc-server-271756-8-1444533815.sh.run.tcloudbase.com"
+			process.env.TARO_APP_SERVER_URL ?? "http://127.0.0.1:3000"
 		),
 		"process.env.TARO_APP_SUBSCRIBE_TEMPLATE_ID": JSON.stringify(
 			process.env.TARO_APP_SUBSCRIBE_TEMPLATE_ID ?? ""

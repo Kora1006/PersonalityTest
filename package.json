@@ -20,7 +20,9 @@
     "db:migrate": "turbo -F @PersonalityTest/db db:migrate",
     "check": "ultracite check",
     "fix": "ultracite fix",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:auth": "node --test tests/wechat-auth.test.cjs",
+    "test:sharing": "node --test tests/share-invitation.test.cjs"
   },
   "dependencies": {
     "@PersonalityTest/env": "*",

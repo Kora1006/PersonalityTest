@@ -1,25 +1,15 @@
-import Taro from "@tarojs/taro";
-import { Component, type PropsWithChildren } from "react";
+import { useLaunch } from "@tarojs/taro";
+import type { PropsWithChildren } from "react";
+import { initializeCloud } from "./utils/server-request";
 import "./app.scss";
 
-class App extends Component<PropsWithChildren<{}>> {
-	componentDidMount() {
-		if (process.env.TARO_ENV === "weapp" && typeof Taro.cloud !== "undefined") {
-			try {
-				Taro.cloud.init({
-					traceUser: true,
-				});
-			} catch (err) {
-				console.error("Taro.cloud.init failed:", err);
-			}
+export default function App({ children }: PropsWithChildren) {
+	useLaunch(() => {
+		try {
+			initializeCloud();
+		} catch (error) {
+			console.error("云托管初始化失败:", error);
 		}
-	}
-	componentDidShow() {}
-	componentDidHide() {}
-
-	render() {
-		return this.props.children;
-	}
+	});
+	return children;
 }
-
-export default App;

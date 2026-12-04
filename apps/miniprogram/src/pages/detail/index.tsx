@@ -8,6 +8,15 @@ import {
 	type DiscType,
 	getDominantLabel,
 } from "../../data/disc-colors";
+import { getAccountResultId } from "../../utils/account-assessment";
+import {
+	createInvitationForResult,
+	showInvitationError,
+} from "../../utils/invitation";
+import {
+	createInvitationShareImage,
+	INVITATION_SHARE_FALLBACK,
+} from "../../utils/invitation-share-image";
 import { quizStore } from "../../utils/quiz-store";
 import { storage } from "../../utils/storage";
 import { getThemeHeroImage } from "../../utils/theme-images";
@@ -20,6 +29,25 @@ interface UnlockStatus {
 	needed: number;
 }
 
+function requestUnlockNotification(): void {
+	const templateId = process.env.TARO_APP_SUBSCRIBE_TEMPLATE_ID;
+	if (templateId && typeof Taro.requestSubscribeMessage === "function") {
+		// @ts-expect-error Taro 4.2 also requires Alipay entityIds in WeChat-only options.
+		Taro.requestSubscribeMessage({ tmplIds: [templateId] }).catch(() => null);
+	}
+}
+
+function isReportAccessible(
+	auditMode: boolean,
+	status: UnlockStatus | null
+): boolean {
+	return (
+		process.env.NODE_ENV === "development" ||
+		auditMode ||
+		(status?.isUnlocked ?? false)
+	);
+}
+
 export default function Detail() {
 	const [unlockStatus, setUnlockStatus] = useState<UnlockStatus | null>(null);
 	const [showInviteModal, setShowInviteModal] = useState(false);
@@ -28,7 +56,9 @@ export default function Detail() {
 	const [currentInvitation, setCurrentInvitation] = useState<{
 		invitationId: string;
 		inviterResultId: string;
+		imageUrl: string;
 	} | null>(null);
+	const inviteBusy = useRef(false);
 	const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
 	const [result, setResult] = useState(quizStore.getLastResult());
@@ -59,7 +89,7 @@ export default function Detail() {
 		if (user) {
 			trpc
 				.query<UnlockStatus>("invitation.getUnlockStatus", {
-					resultId: result.id,
+					resultId: getAccountResultId(result.id),
 				})
 				.then(setUnlockStatus)
 				.catch(() => null);
@@ -69,14 +99,15 @@ export default function Detail() {
 	useShareAppMessage((res) => {
 		if (res.from === "button" && currentInvitation) {
 			return {
-				title: "帮我点一下，测测你的 DISC 性格，即可免费解锁性格画像！",
+				title: "想更懂彼此？来和我一起测测 DISC 性格",
 				path: `/pages/index/index?inv=${currentInvitation.invitationId}&rid=${currentInvitation.inviterResultId}`,
-				imageUrl: getThemeHeroImage(result?.theme || "professional") || "",
+				imageUrl: currentInvitation.imageUrl,
 			};
 		}
 		return {
 			title: "想知道你的 DISC 性格画像吗？快来测测吧！",
 			path: "/pages/index/index",
+			imageUrl: INVITATION_SHARE_FALLBACK,
 		};
 	});
 
@@ -87,7 +118,7 @@ export default function Detail() {
 				pollRef.current = setInterval(() => {
 					trpc
 						.query<UnlockStatus>("invitation.getUnlockStatus", {
-							resultId: result.id,
+							resultId: getAccountResultId(result.id),
 						})
 						.then((status) => {
 							setUnlockStatus(status);
@@ -124,8 +155,11 @@ export default function Detail() {
 	const score = result.scores[primaryType] || 0;
 
 	const handleUnlock = async () => {
+		if (inviteBusy.current) {
+			return;
+		}
 		const user = storage.getUser();
-		if (!user) {
+		if (!(user && storage.getToken())) {
 			Taro.showModal({
 				title: "需要登录",
 				content: "邀请解锁需要先登录",
@@ -139,37 +173,30 @@ export default function Detail() {
 			return;
 		}
 
+		inviteBusy.current = true;
 		setInviteLoading(true);
 		try {
-			const inv = await trpc.mutate<{ invitationId: string }>(
-				"invitation.createInvitation",
-				{
-					resultId: result.id,
-				}
-			);
+			const [inv, imageUrl] = await Promise.all([
+				createInvitationForResult(result),
+				createInvitationShareImage(result.dominantType),
+			]);
 			setCurrentInvitation({
 				invitationId: inv.invitationId,
-				inviterResultId: result.id,
+				inviterResultId: inv.inviterResultId,
+				imageUrl,
 			});
 			setShowInviteModal(true);
 
-			// @ts-expect-error
-			Taro.requestSubscribeMessage({
-				tmplIds: [process.env.TARO_APP_SUBSCRIBE_TEMPLATE_ID ?? ""],
-				success: () => null,
-				fail: () => null,
-			});
-		} catch {
-			Taro.showToast({ title: "生成邀请失败", icon: "none" });
+			requestUnlockNotification();
+		} catch (error) {
+			showInvitationError(error);
 		} finally {
+			inviteBusy.current = false;
 			setInviteLoading(false);
 		}
 	};
 
-	const isUnlocked =
-		process.env.NODE_ENV === "development" ||
-		auditMode ||
-		(unlockStatus?.isUnlocked ?? false);
+	const isUnlocked = isReportAccessible(auditMode, unlockStatus);
 	const inviteCount = unlockStatus?.inviteCount ?? 0;
 	const needed = unlockStatus?.needed ?? 2;
 

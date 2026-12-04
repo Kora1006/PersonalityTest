@@ -32,10 +32,22 @@
       "persistent": true
     },
     "build:weapp": {
+      "env": [
+        "TARO_APP_CLOUD_ENV",
+        "TARO_APP_CLOUD_SERVICE",
+        "TARO_APP_SERVER_URL",
+        "TARO_APP_SUBSCRIBE_TEMPLATE_ID"
+      ],
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]
     },
     "dev:weapp": {
+      "env": [
+        "TARO_APP_CLOUD_ENV",
+        "TARO_APP_CLOUD_SERVICE",
+        "TARO_APP_SERVER_URL",
+        "TARO_APP_SUBSCRIBE_TEMPLATE_ID"
+      ],
       "cache": false,
       "persistent": true
     }

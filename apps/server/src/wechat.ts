@@ -3,10 +3,11 @@ import { auth } from "@PersonalityTest/auth";
 import { createDb } from "@PersonalityTest/db";
 import { user as userTable } from "@PersonalityTest/db/schema/auth";
 import { env } from "@PersonalityTest/env/server";
-import { createHash, randomUUID } from "crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
+import { exchangeWechatCode, WechatLoginError } from "./wechat-login";
 
 interface WechatState {
 	createdAt: number;
@@ -230,100 +231,67 @@ wechatRouter.get("/mini-qrcode", async (c) => {
 	return c.json({ base64, mimeType: "image/png" });
 });
 
-// Miniprogram login: exchange wx.login() code for session
+// One entry point for both existing accounts and first-time WeChat users.
 wechatRouter.post("/miniprogram-login", async (c) => {
+	let stage = "request";
 	try {
 		const body = (await c.req.json()) as { code?: string };
-		if (!body.code) {
-			return c.json({ error: "Missing code" }, 400);
+		if (typeof body.code !== "string" || !body.code) {
+			return c.json({ error: "缺少微信登录凭证", stage }, 400);
 		}
-
-		let openid = "";
-		let unionid: string | null = null;
-
-		if (env.WECHAT_APP_ID && env.WECHAT_APP_SECRET) {
-			// Exchange code for openid via jscode2session
-			const sessionRes = await fetch(
-				`https://api.weixin.qq.com/sns/jscode2session?appid=${env.WECHAT_APP_ID}&secret=${env.WECHAT_APP_SECRET}&js_code=${body.code}&grant_type=authorization_code`
-			);
-			const sessionData = (await sessionRes.json()) as {
-				openid?: string;
-				unionid?: string;
-				session_key?: string;
-				errcode?: number;
-				errmsg?: string;
-			};
-
-			if (!sessionData.openid) {
-				return c.json(
-					{ error: sessionData.errmsg ?? "WeChat auth failed" },
-					401
-				);
-			}
-			openid = sessionData.openid;
-			unionid = sessionData.unionid ?? null;
-		} else {
-			// Mock login fallback in development when WeChat is not configured
-			console.warn(
-				"WeChat AppID/Secret not configured. Using mock login for code:",
-				body.code
-			);
-			openid = `mock_openid_${body.code.slice(0, 16)}`;
-		}
-
+		stage = "wechat";
+		const { openid, unionid } = await exchangeWechatCode(body.code, {
+			appId: env.WECHAT_APP_ID,
+			appSecret: env.WECHAT_APP_SECRET,
+		});
+		stage = "account";
 		const db = createDb();
 		let dbUser = await db
 			.select()
 			.from(userTable)
 			.where(eq(userTable.wechatOpenId, openid))
 			.then((rows) => rows[0] ?? null);
-
 		if (!dbUser) {
-			const userId = randomUUID();
 			const now = new Date();
-			await db.insert(userTable).values({
-				id: userId,
-				name: "微信测试用户",
-				email: `wx_mp_${openid}@wechat.placeholder`,
-				emailVerified: false,
-				image: null,
-				createdAt: now,
-				updatedAt: now,
-				wechatOpenId: openid,
-				wechatUnionId: unionid,
-			});
-			const inserted = await db
+			await db
+				.insert(userTable)
+				.values({
+					id: randomUUID(),
+					name: "微信用户",
+					email: `wx_mp_${openid}@wechat.placeholder`,
+					emailVerified: false,
+					image: null,
+					createdAt: now,
+					updatedAt: now,
+					wechatOpenId: openid,
+					wechatUnionId: unionid,
+				})
+				.onDuplicateKeyUpdate({ set: { updatedAt: now } });
+			dbUser = await db
 				.select()
 				.from(userTable)
-				.where(eq(userTable.id, userId))
+				.where(eq(userTable.wechatOpenId, openid))
 				.then((rows) => rows[0] ?? null);
-			if (!inserted) {
-				return c.json({ error: "User creation failed" }, 500);
-			}
-			dbUser = inserted;
 		}
-
-		// Create Better Auth session
+		if (!dbUser) {
+			return c.json({ error: "账号创建失败，请稍后重试", stage }, 500);
+		}
+		stage = "session";
 		const ctx = await auth.$context;
 		const session = await ctx.internalAdapter.createSession(dbUser.id);
-
 		return c.json({
 			token: session.token,
-			user: {
-				id: dbUser.id,
-				name: dbUser.name,
-				email: dbUser.email,
-			},
+			user: { id: dbUser.id, name: dbUser.name, email: dbUser.email },
 		});
-	} catch (err) {
-		console.error("CRITICAL ERROR in miniprogram-login handler:", err);
-		return c.json(
-			{
-				error: err instanceof Error ? err.message : String(err),
-				stack: err instanceof Error ? err.stack : undefined,
-			},
-			500
-		);
+	} catch (error) {
+		console.error("miniprogram-login failed", {
+			stage,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		if (error instanceof WechatLoginError) {
+			return c.json({ error: error.message, stage }, error.status);
+		}
+		return c.json({ error: "账号服务暂不可用，请稍后重试", stage }, 500);
 	}
 });
 

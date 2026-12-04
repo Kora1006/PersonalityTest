@@ -1,7 +1,5 @@
-import Taro from "@tarojs/taro";
+import { ServerRequestError, serverRequest } from "./server-request";
 import { storage } from "./storage";
-
-const BASE_URL = process.env.TARO_APP_SERVER_URL ?? "http://127.0.0.1:3000";
 
 interface RequestOptions {
 	auth?: boolean;
@@ -23,23 +21,30 @@ export async function request<T>({
 	if (auth) {
 		const token = storage.getToken();
 		if (token) {
-			headers["Authorization"] = `Bearer ${token}`;
+			headers.Authorization = `Bearer ${token}`;
 		}
 	}
 
-	const res = await Taro.request({
-		url: `${BASE_URL}${url}`,
+	const res = await serverRequest<unknown>({
+		path: url,
 		method,
 		data,
 		header: headers,
 	});
 
 	if (res.statusCode >= 400) {
-		const errMsg =
-			res.data && typeof res.data === "object" && "error" in res.data
-				? String((res.data as any).error)
-				: `Request failed: ${res.statusCode}`;
-		throw new Error(errMsg);
+		let message = `请求失败（${res.statusCode}）`;
+		if (res.data && typeof res.data === "object") {
+			if ("error" in res.data && typeof res.data.error === "string") {
+				message = res.data.error;
+			} else if (
+				"message" in res.data &&
+				typeof res.data.message === "string"
+			) {
+				message = res.data.message;
+			}
+		}
+		throw new ServerRequestError(message, url, "http", res.statusCode);
 	}
 
 	return res.data as T;

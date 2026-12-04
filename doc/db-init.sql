@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS `verification` (
 -- ------------------------------------------------------------
 -- 5. assessments — DISC 测评结果表
 -- ------------------------------------------------------------
--- dominant_type: D | I | S | C
+-- dominant_type: D | I | S | C 或 DI、SC 等双类型
 -- mode:          full（40题）| quick（20题）
 -- theme:         professional | relationship | leadership
 -- is_paid:       是否已付费解锁 PDF
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS `assessments` (
   `id`            VARCHAR(36)   NOT NULL,
   `user_id`       VARCHAR(36)   NOT NULL,
   `date`          DATE          NOT NULL,
-  `dominant_type` VARCHAR(1)    NOT NULL COMMENT 'D|I|S|C',
+  `dominant_type` VARCHAR(10)    NOT NULL COMMENT 'D|I|S|C',
   `score_d`       INT           NOT NULL DEFAULT 0,
   `score_i`       INT           NOT NULL DEFAULT 0,
   `score_s`       INT           NOT NULL DEFAULT 0,

@@ -4,10 +4,12 @@ import { user as userTable } from "@PersonalityTest/db/schema/auth";
 import { invitations } from "@PersonalityTest/db/schema/invitations";
 import { env } from "@PersonalityTest/env/server";
 import crypto from "node:crypto";
+import { TRPCError } from "@trpc/server";
 import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 
 import { protectedProcedure, publicProcedure, router } from "../index";
+import { rethrowDatabaseError } from "../utils/database-errors";
 import { getMpAccessToken } from "../utils/wechat";
 
 async function sendUnlockSubscribeMessage(
@@ -47,33 +49,9 @@ export const invitationRouter = router({
 			const db = createDb();
 			const inviterId = ctx.session.user.id;
 
-			if (input.resultId === "debug-balanced") {
-				const existing = await db
-					.select()
-					.from(assessments)
-					.where(eq(assessments.id, "debug-balanced"))
-					.then((rows) => rows[0] ?? null);
-
-				if (!existing) {
-					await db.insert(assessments).values({
-						id: "debug-balanced",
-						userId: inviterId,
-						date: new Date(),
-						dominantType: "D",
-						scoreD: 25,
-						scoreI: 25,
-						scoreS: 25,
-						scoreC: 25,
-						note: "全能适配者调试模式",
-						theme: "professional",
-						mode: "full",
-						isUnlocked: true,
-					});
-				}
-			} else {
-				// Verify the result belongs to this user
+			try {
 				const result = await db
-					.select({ id: assessments.id, isUnlocked: assessments.isUnlocked })
+					.select({ id: assessments.id })
 					.from(assessments)
 					.where(
 						and(
@@ -82,21 +60,25 @@ export const invitationRouter = router({
 						)
 					)
 					.then((rows) => rows[0] ?? null);
-
 				if (!result) {
-					throw new Error("Result not found");
+					throw new TRPCError({
+						code: "NOT_FOUND",
+						message: "测评记录尚未同步，请重新生成邀请",
+					});
 				}
+
+				const id = crypto.randomUUID();
+				await db.insert(invitations).values({
+					id,
+					inviterId,
+					inviterResultId: input.resultId,
+					status: "pending",
+				});
+
+				return { invitationId: id, inviterId, inviterResultId: input.resultId };
+			} catch (error) {
+				rethrowDatabaseError(error);
 			}
-
-			const id = crypto.randomUUID();
-			await db.insert(invitations).values({
-				id,
-				inviterId,
-				inviterResultId: input.resultId,
-				status: "pending",
-			});
-
-			return { invitationId: id, inviterId, inviterResultId: input.resultId };
 		}),
 
 	completeInvitation: publicProcedure

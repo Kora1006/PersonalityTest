@@ -4,16 +4,25 @@ import {
 } from "@PersonalityTest/api/data/themes/index";
 import { Button, Image, ScrollView, Text, View } from "@tarojs/components";
 import Taro, { useLoad, useRouter, useShareAppMessage } from "@tarojs/taro";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Icon, toBase64 } from "../../components/icon";
 import { RadarCanvas } from "../../components/radar-canvas";
 import { getDominantLabel } from "../../data/disc-colors";
+import {
+	createInvitationForResult,
+	showInvitationError,
+} from "../../utils/invitation";
+import {
+	createInvitationShareImage,
+	INVITATION_SHARE_FALLBACK,
+} from "../../utils/invitation-share-image";
 import type { QuizResult } from "../../utils/quiz-store";
 import { quizStore } from "../../utils/quiz-store";
 import { fetchMiniQrcode, saveShareCardToAlbum } from "../../utils/share-card";
+import { getShareCardMessage } from "../../utils/share-card-presentation";
 import { storage } from "../../utils/storage";
 import { CDN_IMAGES, getThemeHeroImage } from "../../utils/theme-images";
-import { syncLocalHistoryToServer, trpc } from "../../utils/trpc";
+import { syncLocalHistoryToServer } from "../../utils/trpc";
 import "./index.scss";
 
 const TYPE_COLORS: Record<"D" | "I" | "S" | "C", string> = {
@@ -59,15 +68,17 @@ const DECISION_STYLES: Record<
 	},
 };
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Result component handles layout rendering which has moderate complexity
 export default function Result() {
 	const [result, setResult] = useState<QuizResult | null>(null);
 	const [shareLoading, setShareLoading] = useState(false);
+	const shareBusy = useRef(false);
+	const inviteBusy = useRef(false);
 	const [inviteLoading, setInviteLoading] = useState(false);
 	const [inviteModal, setInviteModal] = useState(false);
 	const [currentInvitation, setCurrentInvitation] = useState<{
 		invitationId: string;
 		inviterResultId: string;
+		imageUrl: string;
 	} | null>(null);
 	const mode = quizStore.getMode();
 	const router = useRouter();
@@ -163,14 +174,15 @@ export default function Result() {
 	useShareAppMessage((res) => {
 		if (res.from === "button" && currentInvitation) {
 			return {
-				title: "快来测测你的 DISC 性格，和我进行性格默契度大比拼吧！",
+				title: `我是 ${result?.dominantType} 型，来看看我们有多合拍？`,
 				path: `/pages/index/index?inv=${currentInvitation.invitationId}&rid=${currentInvitation.inviterResultId}`,
-				imageUrl: getThemeHeroImage(result?.theme || "professional") || "",
+				imageUrl: currentInvitation.imageUrl,
 			};
 		}
 		return {
 			title: `我的 DISC 性格测评结果是【${result?.dominantType}】，快来测测你的！`,
 			path: "/pages/index/index",
+			imageUrl: INVITATION_SHARE_FALLBACK,
 		};
 	});
 
@@ -199,20 +211,24 @@ export default function Result() {
 	);
 
 	const handleShareCard = async () => {
+		if (shareBusy.current) {
+			return;
+		}
+		shareBusy.current = true;
 		setShareLoading(true);
 		try {
-			await Taro.authorize({ scope: "scope.writePhotosAlbum" }).catch(
-				() => null
-			);
 			const qrcodeBase64 = await fetchMiniQrcode(`resultId=${result.id}`);
-			await saveShareCardToAlbum({
+			const presentation = await saveShareCardToAlbum({
 				dominantType: result.dominantType,
 				scores: result.scores,
 				qrcodeBase64: qrcodeBase64 ?? undefined,
 				cardTheme: themeConfig.cardTheme,
 				backgroundImage: themeConfig.heroImage,
 			});
-			Taro.showToast({ title: "已保存到相册", icon: "success" });
+			Taro.showToast({
+				title: getShareCardMessage(presentation),
+				icon: presentation.saved ? "success" : "none",
+			});
 		} catch (err) {
 			const errMsg = err instanceof Error ? err.message : String(err);
 			const wechatErr =
@@ -221,17 +237,21 @@ export default function Result() {
 					: undefined;
 			console.error("Save share card error:", err);
 			Taro.showToast({
-				title: `保存失败: ${wechatErr || errMsg || "未知错误"}`,
+				title: `生成卡片失败: ${wechatErr || errMsg || "未知错误"}`,
 				icon: "none",
 			});
 		} finally {
+			shareBusy.current = false;
 			setShareLoading(false);
 		}
 	};
 
 	const handleInviteFriend = async () => {
+		if (inviteBusy.current) {
+			return;
+		}
 		const user = storage.getUser();
-		if (!user) {
+		if (!(user && storage.getToken())) {
 			Taro.showModal({
 				title: "需要登录",
 				content: "邀请好友对比需要先登录",
@@ -245,23 +265,24 @@ export default function Result() {
 			return;
 		}
 
+		inviteBusy.current = true;
 		setInviteLoading(true);
 		try {
-			const inv = await trpc.mutate<{
-				invitationId: string;
-				inviterId: string;
-				inviterResultId: string;
-			}>("invitation.createInvitation", { resultId: result.id });
+			const [inv, imageUrl] = await Promise.all([
+				createInvitationForResult(result),
+				createInvitationShareImage(result.dominantType),
+			]);
 			setCurrentInvitation({
 				invitationId: inv.invitationId,
-				inviterResultId: result.id,
+				inviterResultId: inv.inviterResultId,
+				imageUrl,
 			});
 			setInviteModal(true);
 		} catch (err) {
 			console.error("Create invitation error:", err);
-			const errMsg = err instanceof Error ? err.message : String(err);
-			Taro.showToast({ title: `生成邀请失败: ${errMsg}`, icon: "none" });
+			showInvitationError(err);
 		} finally {
+			inviteBusy.current = false;
 			setInviteLoading(false);
 		}
 	};

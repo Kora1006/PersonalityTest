@@ -6,10 +6,16 @@ import {
 	getDominantLabel,
 } from "../data/disc-colors";
 import { getRandomQuote } from "../data/type-quotes";
+import { serverRequest } from "./server-request";
+import {
+	type ShareCardPresentation,
+	saveAndPreviewCardFile,
+} from "./share-card-presentation";
 
 // biome-ignore lint/suspicious/noExplicitAny: wx is WeChat global
 declare const wx: any;
 
+const BASE64_IMAGE_PATTERN = /data:image\/(\w+);base64,(.*)/;
 const W = 750;
 const H = 1334;
 
@@ -21,14 +27,12 @@ interface ShareCardInput {
 	scores: { D: number; I: number; S: number; C: number };
 }
 
-const BASE_URL = process.env.TARO_APP_SERVER_URL ?? "http://localhost:3000";
-
 // Fetch mini QR code as base64 from server
 export async function fetchMiniQrcode(scene: string): Promise<string | null> {
 	try {
 		const token = (await import("./storage")).storage.getToken();
-		const res = await Taro.request({
-			url: `${BASE_URL}/api/auth/wechat/mini-qrcode?scene=${encodeURIComponent(scene)}&page=pages/index/index`,
+		const res = await serverRequest<{ base64?: string }>({
+			path: `/api/auth/wechat/mini-qrcode?scene=${encodeURIComponent(scene)}&page=pages/index/index`,
 			method: "GET",
 			timeout: 3000,
 			header: token ? { Authorization: `Bearer ${token}` } : {},
@@ -210,10 +214,9 @@ function wrapText(
 	}
 }
 
-async function base64ToTempFile(base64Data: string): Promise<string> {
+function base64ToTempFile(base64Data: string): Promise<string> {
 	const fsm = wx.getFileSystemManager();
-	const [, format, bodyData] =
-		/data:image\/(\w+);base64,(.*)/.exec(base64Data) || [];
+	const [, format, bodyData] = BASE64_IMAGE_PATTERN.exec(base64Data) || [];
 	if (!(format && bodyData)) {
 		throw new Error("Invalid base64 data");
 	}
@@ -225,7 +228,7 @@ async function base64ToTempFile(base64Data: string): Promise<string> {
 			data: bodyData,
 			encoding: "base64",
 			success: () => resolve(filePath),
-			fail: (err: any) => reject(err),
+			fail: (err: unknown) => reject(err),
 		});
 	});
 }
@@ -444,7 +447,7 @@ export async function generateShareCard(
 
 export async function saveShareCardToAlbum(
 	input: ShareCardInput
-): Promise<void> {
+): Promise<ShareCardPresentation> {
 	const filePath = await generateShareCard(input);
-	await Taro.saveImageToPhotosAlbum({ filePath });
+	return saveAndPreviewCardFile(filePath);
 }

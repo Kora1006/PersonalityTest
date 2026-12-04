@@ -1,9 +1,11 @@
 import { createDb } from "@PersonalityTest/db";
 import { assessments } from "@PersonalityTest/db/schema/assessments";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { protectedProcedure, router } from "../index";
+import { rethrowDatabaseError } from "../utils/database-errors";
 
 const DOMINANT_TYPE_REGEX = /^[DISC]{1,2}$/;
 
@@ -72,34 +74,55 @@ export const assessmentsRouter = router({
 				}
 			}
 
-			// Query globally if any of the target IDs already exist in the database
-			const inputIds = uniqueInput.map((r) => r.id);
-			const existing = await db
-				.select({ id: assessments.id })
-				.from(assessments)
-				.where(inArray(assessments.id, inputIds));
-
-			const existingIds = new Set(existing.map((r) => r.id));
-			const newRecords = uniqueInput.filter((r) => !existingIds.has(r.id));
-
-			if (newRecords.length > 0) {
-				await db.insert(assessments).values(
-					newRecords.map((r) => ({
-						date: new Date(r.date),
-						dominantType: r.dominantType,
-						id: r.id,
-						note: r.note,
-						scoreC: r.scores.C,
-						scoreD: r.scores.D,
-						scoreI: r.scores.I,
-						scoreS: r.scores.S,
-						theme: r.theme,
-						userId,
-					}))
+			try {
+				const inputIds = uniqueInput.map((record) => record.id);
+				const readOwners = () =>
+					db
+						.select({ id: assessments.id, userId: assessments.userId })
+						.from(assessments)
+						.where(inArray(assessments.id, inputIds));
+				const existing = await readOwners();
+				if (existing.some((record) => record.userId !== userId)) {
+					throw new TRPCError({
+						code: "CONFLICT",
+						message: "测评记录属于其他账号，请使用原账号登录",
+					});
+				}
+				const existingIds = new Set(existing.map((record) => record.id));
+				const newRecords = uniqueInput.filter(
+					(record) => !existingIds.has(record.id)
 				);
+				if (newRecords.length > 0) {
+					await db
+						.insert(assessments)
+						.values(
+							newRecords.map((record) => ({
+								date: new Date(record.date),
+								dominantType: record.dominantType,
+								id: record.id,
+								note: record.note,
+								scoreC: record.scores.C,
+								scoreD: record.scores.D,
+								scoreI: record.scores.I,
+								scoreS: record.scores.S,
+								theme: record.theme,
+								userId,
+							}))
+						)
+						.onDuplicateKeyUpdate({ set: { id: sql`${assessments.id}` } });
+					// Background sync and invitation sync may overlap; never overwrite an existing report.
+					const owners = await readOwners();
+					if (owners.some((record) => record.userId !== userId)) {
+						throw new TRPCError({
+							code: "CONFLICT",
+							message: "测评记录属于其他账号，请使用原账号登录",
+						});
+					}
+				}
+				return { synced: newRecords.length };
+			} catch (error) {
+				rethrowDatabaseError(error);
 			}
-
-			return { synced: newRecords.length };
 		}),
 
 	getHistory: protectedProcedure.query(async ({ ctx }) => {
